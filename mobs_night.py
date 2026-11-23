@@ -235,6 +235,52 @@ TWILIGHT_SKY = 1000    # median sky above this is dusk or dawn, not a night fram
                        # WASP-80 2026-09-08: dusk frames read 4095, 3197, 1692; the first usable
                        # frame read 718 with 85 stars; the night settled at 430-500
 MIN_SEED_STARS = 10    # a seed frame needs a star field to plate-solve and to vote with
+
+# Moonlit-clear rescue (2026-11-23, WASP-181 b 11-23: a 97% Moon 20 deg away kept the sky at 1051-1286 ADU all night,
+# so no frame was night-dark and the night was rejected, while the model gave 0% cloud and the target's flux matched a
+# clear dark night). The triage grades cloud RELATIVE to the night's own clearest frames, so a uniformly clouded
+# moonlit night would grade itself clear; the rescue needs an ABSOLUTE reference: the target's clear-frame flux on
+# this field's own night-dark nights (same exposure, the triage's fixed 4 px aperture).
+MOON_RESCUE_MIN = 0.75   # tonight's clear target flux must reach this fraction of the dark-night reference. So "clear"
+                         # here means within 25% of the best dark night: uniform thin cloud under that passes, which for
+                         # differential timing costs signal, not accuracy. The reference comes only from this
+                         # installation's own earlier dark nights of the field; with none, the rescue never fires.
+MOON_RESCUE_REF_CLEAR = 0.7    # a dark night is a reference only if this fraction of its frames graded clear
+MOON_RESCUE_SKY_RATIO = 1.5   # moonlight alone gives a smooth sky (WASP-181 11-23: 1051-1286); lit cloud makes it
+                              # jump (WASP-52 09-27: 1263-4095, model 70-80% cloud) and can brighten the clearest frames
+
+
+def dark_night_reference(ddir, target, exptime):
+    """(reference flux, n nights, [values]) from sibling <target>_<YYYYMMDD>/triage.txt files whose sky never left
+    night-dark (max <= TWILIGHT_SKY), at least 70% of whose frames graded clear, and whose exposure equals tonight's.
+    The reference is the MAXIMUM over those nights: a thinly clouded dark night still grades itself clear (the triage is
+    relative) but shows a lower flux, and taking the median would let such a night lower the bar. None if no night."""
+    import glob
+    from astropy.io import fits
+    vals = []
+    here = os.path.realpath(ddir)
+    for t in sorted(glob.glob(os.path.join(os.path.dirname(here), f'{target}_*', 'triage.txt'))):
+        d = os.path.dirname(t)
+        if os.path.realpath(d) == here or not re.fullmatch(re.escape(target) + r'_\d{8}', os.path.basename(d)):
+            continue   # skips this night and copies such as <target>_<date>_dedup
+        txt = open(t, errors='ignore').read()
+        sky = re.search(r'sky (\d+)-(\d+) ADU/px', txt); ref = re.search(r'clear reference (\d+) ADU', txt)
+        gr = re.search(r'clear (\d+), partial (\d+), lost (\d+)', txt)
+        if not sky or not ref or not gr or int(sky.group(2)) > TWILIGHT_SKY:
+            continue
+        if int(gr.group(1)) < MOON_RESCUE_REF_CLEAR * sum(int(g) for g in gr.groups()):
+            continue
+        al = re.search(r'alignment: (\d+) of (\d+) frames below', txt)
+        if 'star-poor reference frame' in txt or (al and int(al.group(1)) > 0.5 * int(al.group(2))):
+            continue   # a misaligned dark night understates the target's flux (review, 2026-11-23)
+        fl = sorted(f for f in os.listdir(d) if f.upper().endswith('.FITS'))
+        try:
+            if not fl or float(fits.getheader(os.path.join(d, fl[0])).get('EXPTIME', -1)) != float(exptime):
+                continue
+        except Exception:
+            continue
+        vals.append(int(ref.group(1)))
+    return (float(max(vals)), len(vals), vals) if vals else None
 TWILIGHT_SUN_ALT = -12.0  # deg. Twilight is a statement about the SUN, not the sky: a bright sky with
                           # the Sun well below this is moonlight or lit cloud, not dusk. WASP-177 b
                           # 2026-09-25: all 74 frames read above 1000 ADU under a ~98% moon at local
@@ -543,6 +589,24 @@ def main():
     #    carried back to frame 1 by the star-pair vote (EXOTIC seeds from frame 1)
     first = os.path.join(ddir, files[0])
     start, counts = first_seedable_frame(ddir, files)
+    moon_rescue = None
+    _skies = [c[1] for c in counts]
+    if (start is None and not any(sk <= TWILIGHT_SKY for sk in _skies) and max(c[0] for c in counts) >= MIN_SEED_STARS
+            and max(_skies) <= MOON_RESCUE_SKY_RATIO * min(_skies)):
+        from astropy.io import fits as _fits
+        _exp = float(_fits.getheader(os.path.join(ddir, files[0])).get('EXPTIME', -1))
+        _ref = dark_night_reference(ddir, a.target, _exp)
+        if _ref:
+            # The EARLIEST frame with 60% of the richest frame's stars: frames before the seed are set aside after the
+            # triage, and on a smooth moonlit night they are good frames (seeding from the richest one, frame 28 of
+            # WASP-181 b 11-23, set aside 27 frames and cut the transit window in the first test).
+            _top = max(c[0] for c in counts)
+            start = next(i for i, c in enumerate(counts) if c[0] >= max(MIN_SEED_STARS, 0.6 * _top))
+            moon_rescue = {'reference_adu': round(_ref[0]), 'nights': _ref[1], 'values': _ref[2]}
+            say(f'  no night-dark frame (sky {min(c[1] for c in counts):.0f}-{max(c[1] for c in counts):.0f} ADU/px: moonlight or lit '
+                f'cloud); trying the moonlit-clear rescue (smooth sky): seeding from frame {start + 1} ({files[start]}, '
+                f'{counts[start][0]} stars); the night must show at least {MOON_RESCUE_MIN:.0%} of the target\'s clear '
+                f'flux on {_ref[1]} night-dark night(s) of this field ({_ref[0]:.0f} ADU)')
     if start is None:
         stars = [c[0] for c in counts]; skies = [c[1] for c in counts]
         say(f'  no frame has {MIN_SEED_STARS} stars on a night-dark sky: {len(files)} frames, '
@@ -554,10 +618,17 @@ def main():
         why = (f'every frame star-poor ({min(stars)}-{max(stars)} stars)' if dark else
                f'no night-dark frame to seed from: sky {min(skies):.0f}-{max(skies):.0f} ADU/px all night with the Sun down '
                f'(moonlight or lit cloud), {min(stars)}-{max(stars)} stars')
+        if not dark:   # say why the moonlit-clear rescue did not apply
+            if max(skies) > MOON_RESCUE_SKY_RATIO * min(skies):
+                why += f'; no moonlit-clear rescue: the sky varied {max(skies) / min(skies):.1f}x (lit cloud, not smooth moonlight; limit {MOON_RESCUE_SKY_RATIO}x)'
+            elif max(stars) < MIN_SEED_STARS:
+                why += '; no moonlit-clear rescue: no frame holds a star field'
+            else:
+                why += f'; no moonlit-clear rescue: no clear night-dark night of this field (same exposure) to judge it against'
         say(f'== verdict: REJECT: {why}; '
             f'transit window {ut(ing)}-{ut(egr)} UT inside a {ut(jd0)}-{ut(jd1)} night')
         raise SystemExit(REJECT_EXIT)
-    if start:
+    if start and not moon_rescue:
         dark_n = [n for n, med in counts if med <= TWILIGHT_SKY]
         say(f'  first {start} frame(s) cannot seed ({", ".join(str(c[0]) for c in counts[:start][:8])}{" .." if start > 8 else ""} stars; '
             f'a seed needs a sky at most {TWILIGHT_SKY} ADU and {MIN_SEED_STARS} stars, or a third of the night-dark median of '
@@ -569,6 +640,10 @@ def main():
         if rc == 0:
             loc, solved_on = json.loads(out), i
             break
+    if loc is None and moon_rescue:
+        say(f'== verdict: REJECT: moonlit sky with no night-dark frame, and no frame among {start + 1}-{min(start + 6, len(files))} '
+            f'would plate-solve for the moonlit-clear rescue; transit window {ut(ing)}-{ut(egr)} UT')
+        raise SystemExit(REJECT_EXIT)
     if loc is None:
         raise SystemExit(f'  no frame among {start + 1}-{min(start + 6, len(files))} would plate-solve; last error: {err.strip()[-200:]}')
     tx, ty = loc['target']['x'], loc['target']['y']
@@ -603,6 +678,10 @@ def main():
     # 5. triage
     rc, out, err = run_tool('night_triage.py', [ddir, '--x', str(tx), '--y', str(ty), '--tmid', f'{tmid:.5f}', '--t14', f'{ar["T14h"]:.4f}',
                                                 '--ref-frame', str(ref_frame)])
+    if rc != 0 and moon_rescue:
+        say(f'== verdict: REJECT: moonlit sky with no night-dark frame, and the triage could not run on it '
+            f'({err.strip()[-160:]}); transit window {ut(ing)}-{ut(egr)} UT')
+        raise SystemExit(REJECT_EXIT)
     if rc != 0:
         raise SystemExit(f'  night_triage failed: {err.strip()[-300:]}')
     open(os.path.join(ddir, 'triage.txt'), 'w').write(out)
@@ -618,6 +697,8 @@ def main():
     # is read as one, and a target UNDER it only by cloud is not mistaken for a faint one.
     seed_clear = None
     mref = re.search(r'clear reference (\d+) ADU', out)
+    if moon_rescue is not None:   # captured here: `out` is reused by later tools (check_inits) before the verdict
+        moon_rescue['tonight_adu'] = int(mref.group(1)) if mref else None
     mseed = re.search(re.escape(files[ref_frame]) + r'\s+\S+\s+\d+\s+\S+\s+\S+\s+\d+\s+(\d+)', out)
     if mref and mseed and int(mseed.group(1)) > 0:
         frac = int(mseed.group(1)) / int(mref.group(1))
@@ -844,6 +925,18 @@ def main():
         reasons.append(f'in-transit frames lost {tg["in"][3]}/{tg["in"][0]}')
     if not align_failed and 'in' in tg and (tg['in'][1] + tg['in'][2]) < 10:
         reasons.append(f'only {tg["in"][1] + tg["in"][2]} usable in-transit frames')
+    if moon_rescue:
+        _t = moon_rescue.get('tonight_adu')
+        moon_rescue['fraction'] = round(_t / moon_rescue['reference_adu'], 3) if _t else None
+        if moon_rescue['fraction'] is None or align_failed or moon_rescue['fraction'] < MOON_RESCUE_MIN:
+            reasons.append('moonlit sky with no night-dark frame, and the target is not shown clear: '
+                           + (f"its clear flux is {moon_rescue['fraction']:.0%} of the {moon_rescue['reference_adu']} ADU "
+                              f"it shows on night-dark nights (need {MOON_RESCUE_MIN:.0%})" if moon_rescue['fraction'] is not None and not align_failed
+                              else 'the absolute check could not be made'))
+        else:
+            say(f"  moonlit-clear rescue: the target's clear flux is {moon_rescue['fraction']:.0%} of its night-dark "
+                f"reference ({moon_rescue['tonight_adu']} vs {moon_rescue['reference_adu']} ADU, {moon_rescue['nights']} night(s)): "
+                'clear, not clouded; the Moon rules (MOONLIT, injection before any timing) still apply')
     if not in_range:
         reasons.append(f'no comparison within {lo}-{hi}x of the target')
     core = tg.get('core')
@@ -892,6 +985,7 @@ def main():
                'window': {'ingress_ut': ut(ing), 'mid_ut': ut(tmid), 'egress_ut': ut(egr), 'coverage': coverage},
                'frames': {k: list(v) for k, v in tg.items() if k in ('pre', 'in', 'post')} if tg else {},
                'expected': {'scatter_pct': round(scatter, 2) if scatter else None, 'bar_min': round(bar, 1) if bar else None},
+               'moon_rescue': moon_rescue,
                'written': datetime.now(timezone.utc).isoformat(timespec='minutes')},
               open(os.path.join(ddir, 'night.json'), 'w'), indent=1)
     if bar:

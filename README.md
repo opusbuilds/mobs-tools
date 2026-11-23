@@ -287,6 +287,14 @@ stray `clocks.json` in the current directory is picked up. Format, as `ledger.py
 Why: for WASP-10 b the archive's ephemeris ran 104 min late against ExoClock's in November 2026, and full transits
 were rejected as partial. Without a clocks file nothing changes.
 
+Moonlit-clear rescue (mobs_night.py): a night whose sky never gets night-dark (every frame above 1000 ADU, usually a
+bright Moon) used to be rejected outright. Now, if the sky is smooth over the night (max/min at most 1.5; lit cloud
+makes it jump) and earlier nights of the same field exist under `data/<target>_<YYYYMMDD>/` with a clear, aligned,
+same-exposure triage, the night is triaged and proceeds only if the target shows at least 75% of its clear flux on
+those dark nights. The reference is your own earlier dark nights: on a fresh install there are none and the rescue
+never fires, and one hazy "clear" dark night makes a low bar. "Clear" here means within 25% of the best dark night.
+A rescued night is still moonlit: test its timing with injected transits before quoting it.
+
 Exit codes: 0 PROCEED, 3 a deliberate REJECT (the data cannot support a timing), 1 an
 error (the archive unreachable, a failed plate solve, a crash). Keeping REJECT apart from
 errors matters when the tool runs unattended: a scheduler that treats every non-zero exit
