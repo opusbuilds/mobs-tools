@@ -708,6 +708,9 @@ def main():
     for ph in ('pre', 'in', 'post'):
         if ph in tg:
             say(f'    {ph:4s} {tg[ph][0]:3d} frames: clear {tg[ph][1]}, partial {tg[ph][2]}, lost {tg[ph][3]}')
+    mgap = re.search(r'^  gap: .*$', out, re.M)   # 2026-12-01: night_triage's longest in-window gap (row 146's 50 min hole)
+    if mgap:
+        say('    ' + mgap.group(0).strip())
     if tg['steps']:
         say(f'    pointing steps > 25 px: {tg["steps"]}')
     if ref_frame:

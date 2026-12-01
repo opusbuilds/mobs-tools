@@ -221,6 +221,17 @@ def main():
         for ph in ('pre', 'in', 'post'):
             g = phase[ph]
             print(f'  {ph:4s} {len(g):3d} frames: clear {g.count("clear")}, partial {g.count("partial")}, lost {g.count("lost")}')
+        # 2026-12-01: the counts above hide a hole. HAT-P-32 b 2026-11-05 had a 49.8 min gap just after ingress (a MObs
+        # communications loss) and still read as 71 in-transit frames. Report the longest gap between consecutive frames
+        # that touches the window, measured frame to frame (not to the window edges, which pre/post already cover).
+        jds = sorted(r[1] for r in rows if np.isfinite(r[1]))
+        lo, hi = a.tmid - half, a.tmid + half
+        gaps = [((b - a_) * 1440, a_, b) for a_, b in zip(jds, jds[1:]) if b > lo and a_ < hi]
+        if gaps:
+            cad = float(np.median(np.diff(jds))) * 1440 if len(jds) > 1 else float('nan')
+            g, ga, gb = max(gaps)
+            print(f'  gap: longest {g:.1f} min between frames touching the transit window '
+                  f'({Time(ga, format="jd").iso[11:16]} to {Time(gb, format="jd").iso[11:16]} UT); median cadence {cad:.1f} min')
 
 
 if __name__ == '__main__':
