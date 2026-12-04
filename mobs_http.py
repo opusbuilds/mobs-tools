@@ -11,10 +11,13 @@ def _ua_urlopen(url, *a, **kw):
     return urllib.request.urlopen(url, *a, **kw)
 
 
-def _urlopen_retry(url, timeout, tries=2):
+def _urlopen_retry(url, timeout, tries=3):
     """The NASA Exoplanet Archive occasionally stalls for a full timeout and then
     answers the next request in two seconds (first seen 2026-09-13 from the home
-    box). One retry covers it; a second failure is a real outage."""
+    box). 2026-12-04: one retry 3 s later was not enough (2026-12-02, TrES-5 b: both
+    attempts timed out and the triage job failed), so three tries with longer waits
+    between them (5 s, then 30 s); a third failure is a real outage."""
+    waits = (5, 30)
     import time
     for i in range(tries):
         try:
@@ -35,9 +38,9 @@ def _urlopen_retry(url, timeout, tries=2):
                     return io.BytesIO(r.stdout)
             if i == tries - 1:
                 raise
-            time.sleep(3)
+            time.sleep(waits[min(i, len(waits) - 1)])
         except (TimeoutError, OSError) as e:
             if i == tries - 1:
                 raise
-            time.sleep(3)
+            time.sleep(waits[min(i, len(waits) - 1)])
 
