@@ -37,10 +37,20 @@ lines = open(logs[-1], errors='ignore').read().splitlines()
 
 # The selected final fit: the LAST block that reports "parameters: fit_method=" with the
 # same Tmid central value FinalParams carries; scan the 14 lines after it for the fallback note.
+def _central_err(v):
+    v = str(v)
+    mm = re.search(r'(\d+(?:\.\d+)?)\s*-(\d+(?:\.\d+)?)/\+(\d+(?:\.\d+)?)', v)
+    if mm:
+        return mm.group(1), (float(mm.group(2)) + float(mm.group(3))) / 2
+    mm = re.search(r'(\d+(?:\.\d+)?)\s*\+/-\s*(\d+(?:\.\d+)?)', v)
+    return (mm.group(1), float(mm.group(2))) if mm else (None, None)
+# Selection behaviour kept as before 2026-12-13: only an 'X +/- Y' Tmid is matched against the log; the common
+# '-a/+b' form falls through to position. Matching it too would flip 14 of 924 past verdicts (all experiment runs);
+# which choice is right is an open question (intentions), so behaviour is unchanged and only the label is honest.
 m = re.search(r'([\d]+\.[\d]+) \+/- ([\d.]+)', str(reported))
 central = m.group(1) if m else None
 cands = [i for i, l in enumerate(lines) if 'parameters: fit_method=' in l and (central is None or f'Tmid={central}' in l)]
-matched = 'by Tmid'
+matched = 'by Tmid' if central else 'by position (FinalParams Tmid not in +/- form, so not matched against the log)'
 if not cands:
     # A single-comparison run prints its evaluation-stage Tmid here and a different final
     # one after detrending (WASP-52 b 09-20: 2461303.7409 vs .7417), so match by position.
@@ -142,6 +152,7 @@ if csvs:
                 b = r[:k * N].reshape(k, N).mean(1)
                 betas.append(np.std(b) / (np.std(r) / np.sqrt(N) * np.sqrt(k / (k - 1))))
         beta = float(np.mean(betas)) if betas else float('nan')
+        noise_vals = {'scatter_pct': 100*float(np.std(r)), 'bar_scale': float(np.sqrt(chi))}
         line = (f'noise: {n} points, median error {100*np.median(e):.3f}%, residual scatter {100*np.std(r):.3f}%, '
                 f'chi2/dof {chi:.2f} (errors x{np.sqrt(chi):.2f} to match), beta {beta:.2f}')
         if chi > 2.25 or chi < 0.25:
@@ -169,6 +180,32 @@ elif fired is False:
     verdict.append('reported bar is the posterior summary; safe to quote.')
 else:
     verdict.append('could not locate the selected final fit in the log; inspect manually.')
+
+# One line with the values a ledger row takes, all from FinalParams' headline (posterior) entries and the
+# noise check above. The log's 'Radius Ratio' line is the best-fit estimate, not the headline; copying it by
+# hand put the wrong Rp/Rs in rows 209-211 (2026-12-12). Copy from this line instead.
+try:
+    lt, le = _central_err(reported)
+    lr, _ = _central_err(fp.get('Ratio of Planet to Stellar Radius (Rp/R*)', ''))
+    nv = globals().get('noise_vals')
+    warned = any('WARN' in v for v in verdict)
+    if fired is False and lt and nv:
+        rp = f'--rprs {lr} ' if lr else ''
+        line = (f'ledger: --tmid {lt} --tmid-err {le:.6g} --bar-scale {nv["bar_scale"]:.2f} '
+                f'{rp}--scatter {nv["scatter_pct"]:.3f}')
+        if not lr:
+            line += '  (Rp/R* not parsed from FinalParams; fill --rprs by hand from its headline)'
+        if warned:
+            line += '  (a WARN above applies: read it before using these values)'
+        verdict.append(line)
+    elif fired:
+        verdict.append('ledger: none printed (replaced bar; take tmid and its error from the independent refit).')
+    elif fired is None:
+        verdict.append('ledger: none printed (the selected final fit was not found in the log; check the bar by hand).')
+    else:
+        verdict.append('ledger: none printed (could not read FinalParams Tmid or the noise check); fill by hand from FinalParams.')
+except Exception as ex:
+    verdict.append(f'ledger: could not build the line ({type(ex).__name__}: {ex}); fill by hand from FinalParams.')
 
 text = '\n'.join(verdict)
 open(os.path.join(out, 'TMID_BAR_CHECK.txt'), 'w').write(text + '\n')
