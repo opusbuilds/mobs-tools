@@ -36,7 +36,7 @@ reported = fp.get('Mid-Transit Time (Tmid)', '?')
 lines = open(logs[-1], errors='ignore').read().splitlines()
 
 # The selected final fit: the LAST block that reports "parameters: fit_method=" with the
-# same Tmid central value FinalParams carries; scan the 14 lines after it for the fallback note.
+# same Tmid central value FinalParams carries; scan the lines after it (to the next block) for the fallback note.
 def _central_err(v):
     v = str(v)
     mm = re.search(r'(\d+(?:\.\d+)?)\s*-(\d+(?:\.\d+)?)/\+(\d+(?:\.\d+)?)', v)
@@ -44,22 +44,40 @@ def _central_err(v):
         return mm.group(1), (float(mm.group(2)) + float(mm.group(3))) / 2
     mm = re.search(r'(\d+(?:\.\d+)?)\s*\+/-\s*(\d+(?:\.\d+)?)', v)
     return (mm.group(1), float(mm.group(2))) if mm else (None, None)
-# Selection behaviour kept as before 2026-12-13: only an 'X +/- Y' Tmid is matched against the log; the common
-# '-a/+b' form falls through to position. Matching it too would flip 14 of 924 past verdicts (all experiment runs);
-# which choice is right is an open question (intentions), so behaviour is unchanged and only the label is honest.
-m = re.search(r'([\d]+\.[\d]+) \+/- ([\d.]+)', str(reported))
-central = m.group(1) if m else None
-cands = [i for i, l in enumerate(lines) if 'parameters: fit_method=' in l and (central is None or f'Tmid={central}' in l)]
-matched = 'by Tmid' if central else 'by position (FinalParams Tmid not in +/- form, so not matched against the log)'
+# 2026-12-13: the selected final fit is the block printed right after "Comp N [selected] (x=X, y=Y)", where N, X, Y come
+# from EXOTIC's own "Transit Fit Comparison Star: #N - [X, Y]" line (the one the coverage check uses). Matching the
+# FinalParams Tmid text against the log hit the quick per-comparison evaluation fits (a 3-decimal Tmid matched a
+# rejected comparison's block; a 4-decimal one matched the chosen star's evaluation, not its final full-resolution
+# run), and the last block by position is often a rejected comparison re-printed in the summary. Both misfired on
+# experiment runs (hab_dev182_C_NULL, q17_157_A_NULL). Older logs without that pair fall back to the earlier rules.
+cands = []; matched = '?'
+_tf = [l for l in lines if re.search(r'Transit Fit Comparison Star: #\d+ - \[', l)]
+_tm = re.search(r'#(\d+) - \[([\d.]+), ([\d.]+)\]', _tf[-1]) if _tf else None
+if _tm:
+    _n, _x, _y = _tm.group(1), float(_tm.group(2)), float(_tm.group(3))
+    def _is_sel(l):
+        mm = re.search(rf'Comp {_n} \[selected\] \(x=([\d.]+), y=([\d.]+)\)', l)
+        return bool(mm) and abs(float(mm.group(1)) - _x) < 0.01 and abs(float(mm.group(2)) - _y) < 0.01
+    _sel = [i for i, l in enumerate(lines[:-1]) if _is_sel(l)]
+    cands = [i + 1 for i in _sel if 'parameters: fit_method=' in lines[i + 1]]
+    if _sel and not cands:
+        print('post_run_check: WARNING the selected comparison block has no parameters line right after it; '
+              'falling back to the older block rules, which misfire on current logs. Inspect the log by hand.')
+    matched = f'as the selected final fit of comparison #{_tm.group(1)}'
 if not cands:
-    # A single-comparison run prints its evaluation-stage Tmid here and a different final
-    # one after detrending (WASP-52 b 09-20: 2461303.7409 vs .7417), so match by position.
+    m = re.search(r'([\d]+\.[\d]+) \+/- ([\d.]+)', str(reported))
+    central = m.group(1) if m else None
+    cands = [i for i, l in enumerate(lines) if 'parameters: fit_method=' in l and (central is None or f'Tmid={central}' in l)]
+    matched = 'by Tmid (no selected-comparison block)' if central else 'by position (no selected-comparison block)'
+if not cands:
     cands = [i for i, l in enumerate(lines) if 'parameters: fit_method=' in l]
-    matched = 'by position (last block; its Tmid differs from FinalParams)'
+    matched = 'by position (last block; no selected-comparison block and no Tmid match)'
 fired = None; keys = '-'
 if cands:
     i = cands[-1]
-    fb = [l for l in lines[i:i + 14] if 'uncertainty fallback note' in l]
+    _win = lines[i:i + 30]  # bounded by the next parameters line below; the note sat 6-13 lines down in 2026 logs
+    _nxt = [k for k, l in enumerate(_win) if k and 'parameters: fit_method=' in l]
+    fb = [l for l in (_win[:_nxt[0]] if _nxt else _win) if 'uncertainty fallback note' in l]
     if fb:
         km = re.search(r'error\(s\) for ([a-z0-9, ]+) using', fb[0])
         keys = km.group(1) if km else '?'
