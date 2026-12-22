@@ -17,7 +17,7 @@ Checks, in order of how badly they bite:
      of three frames, because these fields drift ~100 px across a night
   4. comparison stars are inside the frame and not saturated
 """
-import csv, io, json, os, subprocess, sys, tempfile, urllib.parse, urllib.request
+import csv, io, json, os, statistics, subprocess, sys, tempfile, urllib.parse, urllib.request
 import warnings
 import numpy as np
 from astropy.io import fits
@@ -52,6 +52,14 @@ def archive(planet):
     if not rows:
         return None
     merged = {}
+    default = next((r for r in rows if r['default_flag'] == '1'), {})
+    # Where the default row leaves the geometry blank, take the median of the published values: the first other row can
+    # be an outlier (WASP-43 b, 2026-12-22: Rp/Rs 0.12 against ten papers at 0.158-0.174, and a clear night rejected).
+    for col in ('pl_ratror', 'pl_ratdor', 'pl_orbincl'):
+        if default.get(col) in (None, '', 'null'):
+            vals = [float(r[col]) for r in rows if r[col] not in ('', 'null')]
+            if vals:
+                merged[col] = str(statistics.median(vals))
     for row in sorted(rows, key=lambda r: r['default_flag'] != '1'):
         for k, v in row.items():
             if v not in ('', 'null'):
