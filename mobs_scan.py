@@ -101,6 +101,11 @@ def lookup(name, cache):
 
 def main():
     yymmdd = sys.argv[1] if len(sys.argv) > 1 else datetime.now(timezone.utc).strftime('%y%m%d')
+    try:  # anything else (a flag, a long date) used to be scanned as a night and leave a listing file behind
+        if len(yymmdd) != 6: raise ValueError
+        datetime.strptime(yymmdd, '%y%m%d')
+    except ValueError:
+        print(__doc__); sys.exit(2)
     try:
         html = _ua_urlopen(LISTING, timeout=90).read().decode(errors='ignore')
     except Exception as e:  # say so in one line: the wake hides tracebacks, so a failure used to look like 'no section' (2026-10-03, MObs listing host down)
