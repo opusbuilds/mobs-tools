@@ -19,7 +19,7 @@ MOON_DOWN = [2461369.25, 2461369.29, 2461369.33]  # 2026-11-24 ~18:00-20:00 UT, 
 
 
 def make(d, qc='PASS', warn='', rprs='0.165 +/- 0.004', pub=0.165, window=DARK, noise=True, finalparams=True,
-         night=True, clocks=None, cov=None):
+         night=True, clocks=None, cov=None, samples='933'):
     out, frames = os.path.join(d, 'out'), os.path.join(d, 'frames')
     os.makedirs(os.path.join(out, 'Diagnostics')); os.makedirs(frames)
     inits = {'user_info': {'Directory to Save Plots': out, 'Directory with FITS files': frames},
@@ -30,6 +30,8 @@ def make(d, qc='PASS', warn='', rprs='0.165 +/- 0.004', pub=0.165, window=DARK, 
         open(os.path.join(out, 'Diagnostics', 'EXOTIC_RunLog_1.log'), 'w').write(
             f'[11:00]                 Transit detection QC: {qc} - KTMF supports a pass-quality transit fit.\n')
     lines = cov if cov is not None else ['transit-fit comparison #1 (310,240): coverage 80/80 frames, 0 PSF rejects' + warn]
+    if samples is not None:
+        lines.append('effective Tmid samples of the final fit: ' + samples)
     if noise:
         lines.append('noise: 80 points, median error 0.600%, residual scatter 0.640%, chi2/dof 1.14 '
                      '(errors x1.07 to match), beta 0.95')
@@ -67,6 +69,10 @@ CASES = [  # name, fixture overrides, substrings of rules that must FAIL, expect
      [], 2, '[????] post_run_check could not read the comparison coverage'),
     ('published Rp/Rs malformed: UNDECIDED, not a crash', {'pub': ''}, [], 2, '[????] Rp/Rs not parsed'),
     ('no QC line', {'qc': None}, [], 2, '[????] no QC line'),
+    ('sampler cut off', {'samples': '1 -- WARN fewer than 200: the sampler was probably cut off'}, ['cut-off-sampler'], 1, None),
+    ('no effective-samples line', {'samples': None}, [], 2, '[????] no effective-samples line'),
+    ('effective samples not printed in the log', {'samples': 'not printed in this log (fixed Tmid or an older build).'}, [], 2,
+     '[????] the run log does not say how many'),
     ('no noise line', {'noise': False}, [], 2, '[????] no noise line'),
     ('no FinalParams', {'finalparams': False}, [], 2, '[????] no FinalParams'),
     ('no night.json: Moon unknown, never a pass', {'night': False}, [], 2, '[????] Moon not computed'),

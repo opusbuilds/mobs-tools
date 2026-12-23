@@ -87,6 +87,21 @@ if cands:
 
 verdict = []
 verdict.append(f'reported Tmid: {reported}')
+# 2026-12-23 (EXOTIC #1457): builds dev201 to dev242 could stop a refit after a few hundred calls because an earlier fit
+# had used the shared UltraNest allowance, and report its near-random midpoint, sometimes with QC PASS. The number that
+# shows it is the final fit's effective Tmid sample count: 1 on the known-bad run, 500+ on healthy ones. A stop alone is
+# harmless when the samples are there, so only a low count fires. The log's last Gaussianity line is the final fit's
+# (checked on 1055 logs); take it first and parse it second, so a line without a count is never replaced by another star's.
+_gl = [l for l in lines if 'Tmid Posterior Gaussianity' in l]
+_em = re.search(r'effective samples[= ]+(\d+)', _gl[-1]) if _gl else None
+_n_eff = int(_em.group(1)) if _em else None
+few_samples = _n_eff is not None and _n_eff < 200
+if _em:
+    verdict.append(f'effective Tmid samples of the final fit: {_n_eff}'
+                   + (' -- WARN fewer than 200: the midpoint is not converged, most likely because the sampler was cut off. '
+                      'Re-run with "ultranest_max_ncalls": 1000000 in optional_info before quoting anything.' if few_samples else ''))
+else:
+    verdict.append('effective Tmid samples of the final fit: not printed in this log (fixed Tmid or an older build).')
 verdict.append(f'selected-final-fit fallback fired for tmid: {fired}  (replaced keys: {keys}; block matched {matched})')
 
 # Coverage of the comparison the transit fit actually used. WASP-52 b 09-20: EXOTIC chose a
@@ -194,6 +209,8 @@ if fired and not a.no_refit and csvs:
     verdict.append('QUOTE THE INDEPENDENT POSTERIOR BAR, NOT THE REPORTED ONE.')
 elif fired:
     verdict.append('replaced bar detected; refit skipped (--no-refit or no CSV). Do NOT quote the reported bar.')
+elif few_samples:
+    verdict.append('too few effective samples in the final fit: do NOT quote the reported midpoint or bar.')
 elif fired is False:
     verdict.append('reported bar is the posterior summary; safe to quote.')
 else:
@@ -207,7 +224,9 @@ try:
     lr, _ = _central_err(fp.get('Ratio of Planet to Stellar Radius (Rp/R*)', ''))
     nv = globals().get('noise_vals')
     warned = any('WARN' in v for v in verdict)
-    if fired is False and lt and nv:
+    if few_samples:
+        verdict.append('ledger: none printed (too few effective samples; re-run first).')
+    elif fired is False and lt and nv:
         rp = f'--rprs {lr} ' if lr else ''
         line = (f'ledger: --tmid {lt} --tmid-err {le:.6g} --bar-scale {nv["bar_scale"]:.2f} '
                 f'{rp}--scatter {nv["scatter_pct"]:.3f}')
@@ -228,4 +247,4 @@ except Exception as ex:
 text = '\n'.join(verdict)
 open(os.path.join(out, 'TMID_BAR_CHECK.txt'), 'w').write(text + '\n')
 print(text)
-sys.exit(1 if fired else 0)
+sys.exit(1 if fired or few_samples else 0)

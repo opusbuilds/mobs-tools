@@ -184,6 +184,14 @@ under plain emcee, to get an honest bar. It writes `TMID_BAR_CHECK.txt` next to
 the outputs. Exit 1 means: quote the independent posterior, never the printed
 number.
 
+It prints how many effective mid-time samples the final fit had, and warns below
+200. EXOTIC builds 4.3.2.dev201 to dev242 could stop the final fit almost at once,
+because an earlier fit had used up a shared call limit, and report its midpoint
+anyway ([#1457](https://github.com/rzellem/EXOTIC/issues/1457)). On one night that
+moved the reported time by up to nine minutes. On such a build, set
+`"ultranest_max_ncalls": 1000000` in `optional_info` and re-run. A low count also
+gives exit 1.
+
 It also reports the coverage of the comparison star the transit fit actually
 used, and warns when that star's PSF-quality filter dropped more than a tenth of
 the frames. On a clear night of WASP-52 b (78 frames) EXOTIC chose a comparison
@@ -384,7 +392,7 @@ the O-C.
 
 Rules, each printed as PASS or FAIL with its evidence: EXOTIC's transit QC is
 PASS or MARGINAL; `post_run_check.py` printed no partial-coverage or saturation
-warning for the comparison; the fitted Rp/Rs is within 3 sigma of the published
+warning for the comparison and no cut-off-sampler warning; the fitted Rp/Rs is within 3 sigma of the published
 value; the Moon is not more than 50% lit and above the horizon during the
 transit (from `night.json`, written by `mobs_night.py`); and, with `--clocks`,
 the planet is on your list of verified ephemerides. Anything it cannot read

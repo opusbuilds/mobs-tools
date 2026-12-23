@@ -8,7 +8,8 @@ the O-C. (Written for a pre-registered bet on MObs timing; the defaults are that
 
 Rules (each prints PASS or FAIL with its evidence):
   - EXOTIC's transit-detection QC is PASS or MARGINAL (the newest run log in <plots dir>/Diagnostics/);
-  - post_run_check.py printed no partial-coverage and no saturation warning for the comparison stars;
+  - post_run_check.py printed no partial-coverage and no saturation warning for the comparison stars,
+    and no warning that the sampler was cut off;
   - the fitted Rp/Rs is within --rprs-sigma of the published value in the inits;
   - the Moon is not MOONLIT: more than --moon-pct lit AND above the horizon at ingress, mid or egress
     (computed for the MicroObservatory site from the transit window in <frames dir>/night.json, written by
@@ -56,13 +57,15 @@ else:
 
 # post_run_check.py output: the comparison-coverage line (with its WARNs) and the noise line, matched by leading words.
 chk = os.path.join(out, 'TMID_BAR_CHECK.txt')
-cov_lines, noise_line = [], None
+cov_lines, noise_line, samples_line = [], None, None
 if os.path.exists(chk):
     for line in open(chk):
         if line.startswith('transit-fit comparison'):
             cov_lines.append(line)          # every comparison line: a WARN on any one of them must count
         elif line.startswith('noise:'):
             noise_line = line
+        elif line.startswith('effective Tmid samples'):
+            samples_line = line
 if not cov_lines:
     undecided.append('no comparison-coverage line from post_run_check (run it first)')
 else:
@@ -75,6 +78,14 @@ else:
         cov = ', '.join(re.search(r'coverage (\d+/\d+) frames', l).group(1) + ' frames' for l in cov_lines)
         rule('no partial-coverage WARN', not any('partial-coverage' in l for l in cov_lines), cov)
         rule('no saturation WARN', not any('saturates' in l for l in cov_lines), 'comparison saturation checked')
+# A fit cut off by the sampler's call limit (EXOTIC #1457) has a near-random midpoint. Checks written before
+# 2026-12-23 have no such line; re-run post_run_check to get it.
+if samples_line is None:
+    undecided.append('no effective-samples line from post_run_check (re-run it with the current version)')
+elif not re.search(r'final fit: \d', samples_line):
+    undecided.append('the run log does not say how many effective samples the final fit had')
+else:
+    rule('no cut-off-sampler WARN', 'WARN' not in samples_line, samples_line.split(':', 1)[1].strip()[:60])
 scale = None
 if noise_line is None:
     undecided.append('no noise line from post_run_check')
