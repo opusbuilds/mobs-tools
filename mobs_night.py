@@ -308,6 +308,25 @@ def moon_during(jd_list):
 
 
 
+def smooth_moonlit_seed(counts):
+    """Index of the earliest frame fit to seed from on a night whose sky crosses TWILIGHT_SKY smoothly, or None.
+    counts: [(stars, median sky)] per frame, Sun-lit frames already gone. Added 2026-12-24: K2-29 b that night fell from
+    1062 to 968 ADU under a full Moon with every frame clear; the first frame under 1000 was number 43, so 42 good
+    frames were set aside and the ingress with them. The moonlit-clear rescue only looked when NO frame was dark.
+    The frames kept are still graded against the night's own clearest flux in the triage."""
+    skies = [sky for _, sky in counts]; top = max(n for n, _ in counts)
+    if max(skies) > MOON_RESCUE_SKY_RATIO * min(skies):
+        return None
+    return next((i for i, (n, _) in enumerate(counts) if n >= max(MIN_SEED_STARS, 0.6 * top)), None)
+
+
+def early_seed_ok(early, dark):
+    """Peak ADU above background on the early moonlit frame and on the night-dark one; None where a frame did not solve."""
+    if early is None or early < SEED_MIN_ADU <= (dark or 0):
+        return False
+    return dark is None or early >= MOON_RESCUE_MIN * dark
+
+
 def moon_separation(jd, ra_deg, dec_deg):
     """Angle in degrees between the Moon and the target at JD, from the MObs site (topocentric Moon).
     Added 2026-11-13 so every night records it: steady-Moon injection tests so far biased WASP-50 b at 40 deg and
@@ -607,6 +626,25 @@ def main():
                 f'cloud); trying the moonlit-clear rescue (smooth sky): seeding from frame {start + 1} ({files[start]}, '
                 f'{counts[start][0]} stars); the night must show at least {MOON_RESCUE_MIN:.0%} of the target\'s clear '
                 f'flux on {_ref[1]} night-dark night(s) of this field ({_ref[0]:.0f} ADU)')
+    if start and not moon_rescue:
+        early = smooth_moonlit_seed(counts)
+        if early is not None and early < start:
+            # Accept it only if it plate-solves and shows the target about as bright as the night-dark frame does: a
+            # smooth sky and enough stars do not rule out thin cloud over the first frames (review, 2026-12-24).
+            def _peak(i):
+                rc, out, _ = run_tool('locate_target.py', [os.path.join(ddir, files[i]), '--ra', str(ar['ra']), '--dec', str(ar['dec']), '--json', '--comps', '60'])
+                if rc != 0:
+                    return None
+                t = json.loads(out)['target']
+                return seed_above_bg(os.path.join(ddir, files[i]), t['x'], t['y'])[0]
+            _e, _d = _peak(early), _peak(start)
+            if early_seed_ok(_e, _d):
+                say(f'  frames 1-{start} read above {TWILIGHT_SKY} ADU with the Sun down, but the sky moves smoothly ({min(_skies):.0f}-{max(_skies):.0f} ADU/px: '
+                    f'moonlight, not dusk or lit cloud) and holds the star field: seeding from frame {early + 1}, not frame {start + 1}')
+                start = early
+            else:
+                say(f'  frame {early + 1} is under smooth moonlight but ' + ('does not plate-solve' if _e is None else
+                    f'shows the target at {_e:.0f} ADU against {_d:.0f} in frame {start + 1}') + f'; keeping frame {start + 1} as the seed')
     if start is None:
         stars = [c[0] for c in counts]; skies = [c[1] for c in counts]
         say(f'  no frame has {MIN_SEED_STARS} stars on a night-dark sky: {len(files)} frames, '
