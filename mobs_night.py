@@ -435,6 +435,13 @@ def window(ddir):
 
 
 # ---------------------------------------------------------------- helpers
+def preflight_crashed(rc, text):
+    """True when exotic -pf failed without judging the night: no check marked FAIL, or only ones that could not run
+    (EXOTIC prints an archive lookup that raised as '[FAIL] ... ConnectionError')."""
+    failed = [line for line in text.splitlines() if '[FAIL' in line]
+    return rc != 0 and all(re.search(r'(Error|Exception|Timeout)\b|timed out', line) for line in failed)
+
+
 def run_tool(script, args, capture=True):
     cmd = [sys.executable, os.path.join(HERE, script)] + args
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -527,6 +534,11 @@ def main():
     iso = f'{date[:4]}-{date[4:6]}-{date[6:]}'
     slug = re.sub(r'[^a-z0-9]', '', a.planet.lower().replace(' b', '').replace(' ', ''))
     ddir = a.data_dir or os.path.join(a.data_root, f'{a.target}_{date}')
+    # Marks a triage that has not written its verdict; removed only where night.json is written, so an earlier night's
+    # verdict in the same folder can't stand in for one still running, stopped early or killed.
+    os.makedirs(ddir, exist_ok=True)
+    pending = os.path.join(ddir, 'triage.pending')
+    open(pending, 'w').write(datetime.now(timezone.utc).isoformat(timespec='seconds') + '\n')
     odir = os.path.join(a.out_root, f'{slug}_{date}')
     inits_path = os.path.join(ROOT, f'inits_{slug}_{date}.json')
     prereg_path = os.path.join(ROOT, f'prereg_{slug}_{date}.md')
@@ -919,12 +931,30 @@ def main():
     for line in out.strip().splitlines():
         if '[FAIL]' in line or '[look]' in line:
             say('    ' + line.strip())
-    pf_rc = 0
+    pf_rc, pf_crashed = 0, False
     if not a.no_pf:
         exotic_bin = os.path.join(ROOT, 'venv', 'bin', 'exotic')
-        r = subprocess.run([exotic_bin, '-pf', inits_path], capture_output=True, text=True, cwd=ROOT)
-        pf_rc = r.returncode
-        say('  exotic -pf: ' + ('PASS' if pf_rc == 0 else f'FAIL (exit {pf_rc})'))
+        for attempt in (1, 2):
+            try:
+                r = subprocess.run([exotic_bin, '-pf', inits_path], capture_output=True, text=True, cwd=ROOT,
+                                   stdin=subprocess.DEVNULL, timeout=900)
+            except subprocess.TimeoutExpired:
+                r = subprocess.CompletedProcess([], 1, '', 'no answer in 15 minutes')
+            except FileNotFoundError:
+                say('  exotic -pf: skipped, no EXOTIC in venv/')
+                pf_rc = 0
+                r = subprocess.CompletedProcess([], 0, '', '')
+                break
+            pf_rc, pf_crashed = r.returncode, preflight_crashed(r.returncode, r.stdout + r.stderr)
+            if not pf_crashed:
+                break
+            # WASP-43 b 2026-12-24: it exited 1 with no failed check, the reason was thrown away, and the crash was
+            # filed as a verdict on the night. It passed the next morning.
+            say(f'  exotic -pf: stopped without judging the night (attempt {attempt}); its last lines:')
+            for line in (r.stdout + r.stderr).strip().splitlines()[-6:]:
+                say('    ' + line.strip()[:300])
+        if r.args:
+            say('  exotic -pf: ' + ('PASS' if pf_rc == 0 else f'CRASHED (exit {pf_rc})' if pf_crashed else f'FAIL (exit {pf_rc})'))
         for line in (r.stdout + r.stderr).splitlines():
             if re.search(r'\[(FAIL|look|skip)', line):
                 say('    ' + line.strip())
@@ -988,7 +1018,7 @@ def main():
     if rc != 0:
         reasons.append('check_inits failed')
     if pf_rc != 0:
-        reasons.append('exotic -pf failed')
+        reasons.append('exotic -pf crashed twice (no check judged the night; read its lines above and re-run)' if pf_crashed else 'exotic -pf failed')
     verdict = 'REJECT' if reasons else 'PROCEED'
     say(f'== verdict: {verdict}' + (': ' + '; '.join(reasons) if reasons else ''))
     try:  # advisory only: never let it cost the night record or the prereg scaffold
@@ -1029,6 +1059,7 @@ def main():
                'moon_rescue': moon_rescue,
                'written': datetime.now(timezone.utc).isoformat(timespec='minutes')},
               open(os.path.join(ddir, 'night.json'), 'w'), indent=1)
+    os.remove(pending)
     if bar:
         say(f'   derived expectation if clear: scatter ~{scatter:.2f}%, Tmid bar ~{bar:.0f} min')
 
