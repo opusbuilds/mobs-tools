@@ -48,6 +48,7 @@ from night_triage import frame_time, detect, voted_shift, MIN_TRUSTED_VOTES  # n
 REJECT_EXIT = 3
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ratio_audit import check_ratio, RJ_RE  # noqa: E402
 from mobs_http import UA, _ua_urlopen, _urlopen_retry  # noqa: E402  (one shared copy, 2026-11-07)
 
 
@@ -187,6 +188,13 @@ def archive(planet):
     # pscomppars does not always carry pl_ratror (TOI-2570 b, 2026-09-10, had radii and a
     # depth but no ratio); derive it rather than fail, and say where it came from.
     rprs, rprs_from = f('pl_ratror'), 'pl_ratror'
+    # A ratio that contradicts the same row's radii AND depth is not trusted (TOI-4427 b, 2026-12-25; see ratio_audit.py).
+    verdict, from_radii, from_depth = check_ratio(rprs, (f('pl_radj') or 0) * RJ_RE, f('st_rad'), f('pl_trandep'))
+    rprs_note = ''
+    if verdict == 'suspect':
+        rprs_note = (f"  NOTE: archive pl_ratror {rprs:.4f} contradicts the archive's own radii ({from_radii:.4f}) and depth "
+                     f"({from_depth:.4f}); using the radii")
+        rprs, rprs_from = from_radii, 'pl_radj / st_rad'
     if rprs is None and f('pl_radj') and f('st_rad'):
         rprs, rprs_from = f('pl_radj') * 0.10045 / f('st_rad'), 'pl_radj / st_rad'
     if rprs is None and f('pl_trandep'):
@@ -206,7 +214,7 @@ def archive(planet):
     return {
         'planet': r['pl_name'], 'host': r['hostname'],
         'P': f('pl_orbper'), 'Perr': f('pl_orbpererr1', 1e-6), 'T0': f('pl_tranmid'), 'T0err': f('pl_tranmiderr1', 1e-3),
-        'T14h': f('pl_trandur'), 'rprs': rprs, 'rprs_from': rprs_from, 'rprserr': f('pl_ratrorerr1', 0.005),
+        'T14h': f('pl_trandur'), 'rprs': rprs, 'rprs_from': rprs_from, 'rprs_note': rprs_note, 'rprserr': 0.005 if rprs_note else f('pl_ratrorerr1', 0.005),
         'ars': ars, 'ars_from': ars_from, 'arserr': f('pl_ratdorerr1', 0.2), 'inc': f('pl_orbincl'), 'incerr': f('pl_orbinclerr1', 0.5),
         'ecc': f('pl_orbeccen', 0.0), 'omega': f('pl_orblper', 90.0),
         'teff': f('st_teff'), 'teffp': f('st_tefferr1', 100.0), 'teffm': f('st_tefferr2', -100.0),
@@ -582,8 +590,10 @@ def main():
             os.replace(ep + '.new', ep)
     except Exception as e:
         say(f'  (ephemeris cache not updated: {e})')
-    say(f'  archive: P {ar["P"]:.8f} d, T0 {ar["T0"]:.6f}, T14 {ar["T14h"]:.3f} h, Rp/Rs {ar["rprs"]:.4f} (depth {depth:.2f}%), V {ar["V"]}' + ('' if ar['rprs_from'] == 'pl_ratror' else f' (Rp/Rs derived from {ar["rprs_from"]}; no pl_ratror in pscomppars)')
+    say(f'  archive: P {ar["P"]:.8f} d, T0 {ar["T0"]:.6f}, T14 {ar["T14h"]:.3f} h, Rp/Rs {ar["rprs"]:.4f} (depth {depth:.2f}%), V {ar["V"]}' + ('' if ar['rprs_from'] == 'pl_ratror' else f' (Rp/Rs from {ar["rprs_from"]}; ' + ('see NOTE)' if ar['rprs_note'] else 'no pl_ratror in pscomppars)'))
         + ('' if ar['ars_from'] == 'pl_ratdor' else f' (a/Rs {ar["ars"]:.3f} derived: {ar["ars_from"]}; no pl_ratdor in pscomppars)'))
+    if ar['rprs_note']:
+        say(ar['rprs_note'])
 
     # 3. timing. A verified clock (ExoClock) replaces the archive's ephemeris when one is given, for the geometry, the
     # inits and the prereg alike; the archive's prediction is printed beside it so a large disagreement is visible.

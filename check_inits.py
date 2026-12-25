@@ -24,6 +24,7 @@ from astropy.io import fits
 from astropy.wcs import WCS
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ratio_audit import check_ratio  # noqa: E402
 from mobs_http import UA, _ua_urlopen, _urlopen_retry  # noqa: E402  (one shared copy, 2026-11-07)
 
 
@@ -53,6 +54,15 @@ def archive(planet):
         return None
     merged = {}
     default = next((r for r in rows if r['default_flag'] == '1'), {})
+    # A ratio that contradicts its row's radii and depth is replaced by the radii, from the same pscomppars row and by the
+    # same rule as mobs_night (see ratio_audit.py): judging the ps default row here instead would disagree with it.
+    q = f"select pl_ratror,pl_rade,st_rad,pl_trandep from pscomppars where pl_name='{planet}'"
+    comp = list(csv.DictReader(io.StringIO(_urlopen_retry(TAP + urllib.parse.urlencode({'query': q, 'format': 'csv'}), 60).read().decode())))
+    num = lambda k: float(comp[0][k]) if comp and comp[0].get(k) not in (None, '', 'null') else None
+    verdict, from_radii, _ = check_ratio(num('pl_ratror'), num('pl_rade'), num('st_rad'), num('pl_trandep'))
+    if verdict == 'suspect':
+        print(f"  [look] archive pl_ratror {num('pl_ratror')} contradicts its own radii and depth; comparing against {from_radii:.4f}")
+        default['pl_ratror'] = str(from_radii)
     # Where the default row leaves the geometry blank, take the median of the published values: the first other row can
     # be an outlier (WASP-43 b, 2026-12-22: Rp/Rs 0.12 against ten papers at 0.158-0.174, and a clear night rejected).
     for col in ('pl_ratror', 'pl_ratdor', 'pl_orbincl'):

@@ -24,6 +24,7 @@ import json, os, re, sys, urllib.parse, urllib.request, collections
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ratio_audit import check_ratio, RJ_RE  # noqa: E402
 from mobs_http import UA, _ua_urlopen, _urlopen_retry  # noqa: E402  (one shared copy, 2026-11-07)
 
 
@@ -165,6 +166,8 @@ def main():
         else:
             cov = 'egress-only'
         rprs = r['pl_ratror']
+        verdict, from_radii, _ = check_ratio(rprs, (r['pl_radj'] or 0) * RJ_RE, r['st_rad'], r['pl_trandep'])
+        if verdict == 'suspect': rprs = from_radii
         if rprs is None and r['pl_radj'] and r['st_rad']:
             rprs = r['pl_radj'] * 0.10045 / r['st_rad']
         depth = f'{100 * rprs ** 2:.2f}%' if rprs else (f'{r["pl_trandep"]:.2f}%' if r['pl_trandep'] else '?')
