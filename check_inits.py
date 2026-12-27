@@ -63,10 +63,18 @@ def archive(planet):
     if verdict == 'suspect':
         print(f"  [look] archive pl_ratror {num('pl_ratror')} contradicts its own radii and depth; comparing against {from_radii:.4f}")
         default['pl_ratror'] = str(from_radii)
+    # Blank in the default row: the pscomppars ratio, when its own radii and depth do not contradict it, beats a median of papers
+    # that disagree (WASP-85 A b, 2026-12-27: K2 papers at 0.109-0.115 against 0.1368, a false FAIL).
+    elif verdict == 'ok' and default.get('pl_ratror') in (None, '', 'null'):
+        merged['pl_ratror'] = str(num('pl_ratror'))
+        # mobs_night takes the same number, so the comparison cannot fail for its inits: say so when the papers differ.
+        papers = [float(r['pl_ratror']) for r in rows if r['pl_ratror'] not in ('', 'null')]
+        if papers and abs(num('pl_ratror') / statistics.median(papers) - 1) > 0.15:
+            print(f"  [look] pl_ratror {num('pl_ratror')} is from pscomppars; the median of {len(papers)} papers is {statistics.median(papers):.4f}")
     # Where the default row leaves the geometry blank, take the median of the published values: the first other row can
     # be an outlier (WASP-43 b, 2026-12-22: Rp/Rs 0.12 against ten papers at 0.158-0.174, and a clear night rejected).
     for col in ('pl_ratror', 'pl_ratdor', 'pl_orbincl'):
-        if default.get(col) in (None, '', 'null'):
+        if default.get(col) in (None, '', 'null') and col not in merged:
             vals = [float(r[col]) for r in rows if r[col] not in ('', 'null')]
             if vals:
                 merged[col] = str(statistics.median(vals))
