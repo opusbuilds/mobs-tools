@@ -46,7 +46,7 @@ def warn(ok, label, detail=''):
 
 
 def archive(planet):
-    cols = ('pl_orbper,pl_tranmid,pl_ratror,pl_ratdor,pl_orbincl,ra,dec,sy_vmag,pl_trandur,default_flag')
+    cols = ('pl_orbper,pl_tranmid,pl_ratror,pl_ratdor,pl_orbincl,ra,dec,sy_vmag,pl_trandur,pl_orblper,default_flag')
     q = f"select {cols} from ps where pl_name='{planet}'"
     url = TAP + urllib.parse.urlencode({'query': q, 'format': 'csv'})
     rows = list(csv.DictReader(io.StringIO(_urlopen_retry(url, 60).read().decode())))
@@ -64,7 +64,7 @@ def archive(planet):
         print(f"  [look] archive pl_ratror {num('pl_ratror')} contradicts its own radii and depth; comparing against {from_radii:.4f}")
         default['pl_ratror'] = str(from_radii)
     # Blank in the default row: the pscomppars ratio, when its own radii and depth do not contradict it, beats a median of papers
-    # that disagree (WASP-85 A b, 2026-12-27: K2 papers at 0.109-0.115 against 0.1368, a false FAIL).
+    # that disagree (WASP-85 A b, 2026-12-27: K2 papers at 0.109-0.115 against 0.1368. Those leave the companion's light in, see dilution.py).
     elif verdict == 'ok' and default.get('pl_ratror') in (None, '', 'null'):
         merged['pl_ratror'] = str(num('pl_ratror'))
         # mobs_night takes the same number, so the comparison cannot fail for its inits: say so when the papers differ.
@@ -73,7 +73,7 @@ def archive(planet):
             print(f"  [look] pl_ratror {num('pl_ratror')} is from pscomppars; the median of {len(papers)} papers is {statistics.median(papers):.4f}")
     # Where the default row leaves the geometry blank, take the median of the published values: the first other row can
     # be an outlier (WASP-43 b, 2026-12-22: Rp/Rs 0.12 against ten papers at 0.158-0.174, and a clear night rejected).
-    for col in ('pl_ratror', 'pl_ratdor', 'pl_orbincl'):
+    for col in ('pl_ratror', 'pl_ratdor', 'pl_orbincl', 'pl_trandur'):
         if default.get(col) in (None, '', 'null') and col not in merged:
             vals = [float(r[col]) for r in rows if r[col] not in ('', 'null')]
             if vals:
@@ -148,6 +148,23 @@ def main():
         check(b < 1 + rprs, 'given geometry transits', detail)
         if b < 1 + rprs:
             warn(b <= 1 - rprs, 'geometry is not grazing', detail)
+            # The archive's merged row can take the size from one paper and a/Rs from another (WASP-85 A b, 2026-12-28:
+            # 0.1368 with a/Rs 7.834 makes a 2.9 h transit; the archive's own duration is 2.6 h). Among
+            # planets with Rp/Rs above 0.07 about one in six is off by more than 10%. A look, not a FAIL: near-grazing orbits differ honestly.
+            # An unknown argument of periastron reaches the inits as a default 90, which shortens an eccentric transit (HATS-27 b:
+            # 2.6 h against 4.8), so the orbit is then taken as circular.
+            if a.get('pl_trandur') not in (None, '', 'null') and p.get('Orbital Period (days)'):
+                e = (p.get('Orbital Eccentricity (0 if null)') or 0.0) if a.get('pl_orblper') not in (None, '', 'null') else 0.0
+                w = math.radians(90.0 if p.get('Argument of Periastron (deg)') is None else p['Argument of Periastron (deg)'])
+                r = (1 - e * e) / (1 + e * math.sin(w)); bt = b * r
+                if bt < 1 + rprs:
+                    x = math.sqrt((1 + rprs) ** 2 - bt ** 2) / (ars * math.sin(math.radians(inc)))
+                    t14 = 24 * p['Orbital Period (days)'] / math.pi * math.asin(min(1.0, x)) * math.sqrt(1 - e * e) / (1 + e * math.sin(w))
+                    pub = float(a['pl_trandur'])
+                    warn(abs(t14 / pub - 1) <= 0.10, 'given geometry gives the published duration',
+                         f'{t14:.2f} h, published {pub:.2f} h ({(t14 / pub - 1) * 100:+.0f}%)')
+                else:
+                    warn(False, 'given geometry gives the published duration', f'with e {e:.3f} the planet misses its star (b = {bt:.3f})')
 
     # A null in the planetary parameters is a FAIL, not a skip: EXOTIC's own
     # pre-flight rejects the file (TOI-5300 b, 2026-09-19, a/Rs None) and its

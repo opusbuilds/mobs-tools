@@ -26,6 +26,7 @@ instead of after.
 | `inclusion_check.py` | may this night be used as a timing point? decided from quality fields only, without ever reading its mid-time | after `post_run_check.py`, before computing any O-C |
 | `oc_consistency.py` | does any ledger row's written O-C disagree with its computed column? | after exporting the ledger |
 | `ratio_audit.py` | does the archive's planet size agree with the same planet's radii and transit depth? (three deep or impossible rows do not, December 2026) | used by `mobs_night.py`, `mobs_scan.py` and `check_inits.py`, or on its own |
+| `dilution.py` | is there a companion star whose light makes the transit look shallower? EXOTIC does not correct for it (WASP-85 A b: published 0.137, about 0.115 in MicroObservatory frames) | used by `mobs_night.py`, or on its own |
 | `ledger.py` | one row per night, rejected nights included, with the rules that keep the record honest; exports JSON with O-C | after every night |
 
 ## Install

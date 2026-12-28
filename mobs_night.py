@@ -49,6 +49,7 @@ REJECT_EXIT = 3
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ratio_audit import check_ratio, RJ_RE  # noqa: E402
+from dilution import note as companion_note  # noqa: E402
 from mobs_http import UA, _ua_urlopen, _urlopen_retry  # noqa: E402  (one shared copy, 2026-11-07)
 
 
@@ -176,7 +177,7 @@ def load_clock(planet, path=None):
 def archive(planet):
     cols = ('pl_name,hostname,pl_orbper,pl_orbpererr1,pl_tranmid,pl_tranmiderr1,pl_trandur,pl_ratror,pl_ratrorerr1,'
             'pl_ratdor,pl_ratdorerr1,pl_orbincl,pl_orbinclerr1,pl_orbeccen,pl_orblper,st_teff,st_tefferr1,st_tefferr2,'
-            'st_met,st_meterr1,st_meterr2,st_logg,st_loggerr1,st_loggerr2,sy_dist,sy_pmra,sy_pmdec,sy_vmag,ra,dec,'
+            'st_met,st_meterr1,st_meterr2,st_logg,st_loggerr1,st_loggerr2,sy_dist,sy_pmra,sy_pmdec,sy_vmag,ra,dec,sy_gaiamag,'
             'pl_radj,st_rad,st_mass,pl_trandep')
     q = f"select {cols} from pscomppars where pl_name='{planet}'"
     url = TAP + urllib.parse.urlencode({'query': q, 'format': 'csv'})
@@ -221,7 +222,7 @@ def archive(planet):
         'met': f('st_met', 0.0), 'metp': f('st_meterr1', 0.1), 'metm': f('st_meterr2', -0.1),
         'logg': f('st_logg', 4.5), 'loggp': f('st_loggerr1', 0.1), 'loggm': f('st_loggerr2', -0.1),
         'dist': f('sy_dist'), 'pmra': f('sy_pmra', 0.0), 'pmdec': f('sy_pmdec', 0.0), 'V': f('sy_vmag'),
-        'ra': f('ra'), 'dec': f('dec'),
+        'ra': f('ra'), 'dec': f('dec'), 'gmag': f('sy_gaiamag'),
     }
 
 
@@ -594,6 +595,12 @@ def main():
         + ('' if ar['ars_from'] == 'pl_ratdor' else f' (a/Rs {ar["ars"]:.3f} derived: {ar["ars_from"]}; no pl_ratdor in pscomppars)'))
     if ar['rprs_note']:
         say(ar['rprs_note'])
+    try:
+        note = companion_note(ar['ra'], ar['dec'], ar['rprs'], ar['gmag'])
+        if note:
+            say(note)
+    except Exception as e:
+        say(f'  (companion light not checked: {type(e).__name__}: {e})')
 
     # 3. timing. A verified clock (ExoClock) replaces the archive's ephemeris when one is given, for the geometry, the
     # inits and the prereg alike; the archive's prediction is printed beside it so a large disagreement is visible.
