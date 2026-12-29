@@ -20,7 +20,7 @@ archive once and are cached as such in tools/.mobs_scan_cache.json, so a scan
 costs one listing fetch plus one archive query per NEW target name.
 Nothing here downloads a frame or submits anything anywhere.
 """
-import json, os, re, sys, urllib.parse, urllib.request, collections
+import json, os, re, sys, time, urllib.parse, urllib.request, collections
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -37,6 +37,9 @@ ROOT = os.environ.get('MOBS_ROOT') or (os.path.dirname(HERE) if os.path.basename
 CACHE = os.path.join(HERE if os.path.basename(HERE) == 'tools' else ROOT, '.mobs_scan_cache.json')
 LISTINGS = os.path.join(ROOT, 'listings')
 MIN_FRAMES = 10
+STARTED = time.monotonic()
+BUDGET_S = 190     # no new archive request after this: the slowest one takes 85 s and session.sh stops the scan at 300 s
+alias_down = None  # set at the alias service's first failure
 
 
 def jd(yymmdd, hms):
@@ -68,32 +71,68 @@ def candidates(name):
     return res
 
 
-def tap(q):
-    url = TAP + urllib.parse.urlencode({'query': q, 'format': 'json'})
-    return json.loads(_urlopen_retry(url, 60).read().decode() or '[]')
+def q(text):
+    return str(text).replace("'", "''")
+
+
+def tap(query):
+    url = TAP + urllib.parse.urlencode({'query': query, 'format': 'json'})
+    if time.monotonic() > STARTED + BUDGET_S:
+        raise ArchiveDown('out of time for this scan')
+    # 40 s and two tries: session.sh gives the whole scan 300 s, and three 60 s tries used most of it.
+    rows = json.loads(_urlopen_retry(url, 40, tries=2).read().decode())
+    if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+        raise ValueError('not a table')   # an empty or odd body is a failure, not 'no such planet'
+    return rows
 
 
 COLS = 'pl_name,hostname,pl_orbper,pl_orbpererr1,pl_tranmid,pl_tranmiderr1,pl_trandur,pl_ratror,pl_trandep,pl_radj,st_rad,sy_vmag'
 
 
+class ArchiveDown(Exception):
+    """The archive did not answer, so 'not a planet' is unknown rather than established (never cached)."""
+
+
+class AliasDown(ArchiveDown):
+    """Only the alias service failed: this name stays unknown, but the planet table still answers for the others."""
+
+
 def lookup(name, cache):
     if name in cache:
         return cache[name]
+    try:
+        return _lookup(name, cache)
+    except ArchiveDown:
+        raise
+    except Exception as e:  # http.client errors are neither OSError nor ValueError, so name none and catch all
+        raise ArchiveDown(f'{type(e).__name__}: {e}') from e
+
+
+def _resolve(c):
+    """The alias service's planet name for c, or None when it answers that it knows none. Raises when it gives no answer."""
+    global alias_down
+    if alias_down or time.monotonic() > STARTED + BUDGET_S:
+        raise AliasDown(alias_down or 'out of time for this scan')
+    try:
+        a = json.loads(_ua_urlopen(ALIAS + urllib.parse.quote(c), timeout=30).read().decode())
+        return a['manifest']['resolved_name'] or None
+    except Exception as e:
+        alias_down = f'alias service, {type(e).__name__}: {e}'
+        raise AliasDown(alias_down) from e
+
+
+def _lookup(name, cache):
     row = None
     for c in candidates(name):
-        rows = tap(f"select {COLS} from pscomppars where pl_name='{c}' or (hostname='{c}' and pl_letter='b')")
+        rows = tap(f"select {COLS} from pscomppars where pl_name='{q(c)}' or (hostname='{q(c)}' and pl_letter='b')")
         if rows:
             row = rows[0]; break
     if row is None:
         # the archive's alias service, as EXOTIC does since #1412 (HAT-P-10 b -> WASP-11 b)
         for c in candidates(name)[:3]:
-            try:
-                a = json.loads(_ua_urlopen(ALIAS + urllib.parse.quote(c), timeout=30).read().decode())
-            except Exception:
-                continue
-            resolved = ((a.get('manifest') or {}).get('resolved_name')) or None
+            resolved = _resolve(c)
             if resolved:
-                rows = tap(f"select {COLS} from pscomppars where pl_name='{resolved}' or (hostname='{resolved}' and pl_letter='b')")
+                rows = tap(f"select {COLS} from pscomppars where pl_name='{q(resolved)}' or (hostname='{q(resolved)}' and pl_letter='b')")
                 if rows:
                     row = rows[0]; break
     cache[name] = row
@@ -108,7 +147,7 @@ def main():
     except ValueError:
         print(__doc__); sys.exit(2)
     try:
-        html = _ua_urlopen(LISTING, timeout=240).read().decode(errors='ignore')
+        html = _ua_urlopen(LISTING, timeout=180).read().decode(errors='ignore')
     except Exception as e:  # say so in one line: the wake hides tracebacks, so a failure used to look like 'no section' (2026-10-03, MObs listing host down)
         print(f'MObs listing unreachable ({type(e).__name__}: {e}); nothing scanned. Frames host is separate; retry later.')
         return
@@ -130,14 +169,28 @@ def main():
     if yymmdd == now.strftime('%y%m%d') and now.hour < 14:
         print(f'  NOTE: scanned at {now:%H:%M} UT on the same UT date; the MObs night runs until ~13:30 UT, so this '
               f'listing may still be growing. Do not reject a night on geometry from it; re-scan after 14:00 UT.')
-    lines, worth, snap = [], [], []
+    lines, worth, snap, missed = [], [], [], []
+    down = None   # set at the first archive failure; the remaining uncached names are listed, not asked for one by one
     for name, hms in sorted(by.items()):
         if len(hms) < MIN_FRAMES:
             continue
-        r = lookup(name, cache)
-        if not r:
-            continue
         hms.sort()
+        try:
+            if down and name not in cache:
+                raise ArchiveDown(down)
+            r = lookup(name, cache)
+        except ArchiveDown as e:
+            if not isinstance(e, AliasDown):
+                down = str(e)
+            missed.append(name)
+            lines.append(f'  {name:12s} {len(hms):3d} frames  {ut(jd(yymmdd, hms[0]))}-{ut(jd(yymmdd, hms[-1]))} UT  '
+                         f'NOT LOOKED UP, archive unreachable ({e}); re-scan later')
+            continue
+        if not r:
+            if re.match(r'^TOI-?\d', name):  # a real target that is not a confirmed planet; skipping it silently hid 58 frames (2026-12-29)
+                lines.append(f'  {name:12s} {len(hms):3d} frames  {ut(jd(yymmdd, hms[0]))}-{ut(jd(yymmdd, hms[-1]))} UT  '
+                             f'not in the archive planet table (a candidate?); ephemeris: exofop.ipac.caltech.edu/tess')
+            continue
         j0, j1 = jd(yymmdd, hms[0]), jd(yymmdd, hms[-1])
         P, T0 = r['pl_orbper'], r['pl_tranmid']
         if not P or not T0:
@@ -190,6 +243,8 @@ def main():
     path = os.path.join(LISTINGS, f'20{yymmdd}.json')
     doc = {'date': f'20{yymmdd[:2]}-{yymmdd[2:4]}-{yymmdd[4:]}', 'scanned': now.isoformat(timespec='minutes'),
            'growing': yymmdd == now.strftime('%y%m%d') and now.hour < 14, 'entries': snap}
+    if missed:
+        doc['not_looked_up'] = missed   # so an outage does not read as an empty night
     # Keep the ORIGINAL scan time when nothing about the night has changed. Every
     # wake re-scans, and rewriting only the timestamp left the file permanently
     # dirty in git, so each session's "uncommitted work" warning cried wolf about
@@ -197,7 +252,7 @@ def main():
     # first seen this way", not "when a scan last ran".
     try:
         prev = json.load(open(path))
-        if prev.get('entries') == doc['entries'] and prev.get('growing') == doc['growing']:
+        if prev.get('entries') == doc['entries'] and prev.get('not_looked_up') == doc.get('not_looked_up') and prev.get('growing') == doc['growing']:
             doc['scanned'] = prev.get('scanned', doc['scanned'])
     except (FileNotFoundError, ValueError):
         pass
@@ -207,7 +262,7 @@ def main():
         print('worth opening:')
         print('\n'.join(worth))
     else:
-        print('nothing to open: no listed target holds a transit')
+        print('nothing to open: no listed target holds a transit' + (', but some could not be looked up' if missed else ''))
 
 
 if __name__ == '__main__':
