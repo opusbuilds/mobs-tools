@@ -143,28 +143,30 @@ def main():
                                           'Orbital Inclination (deg)'))
     if None not in (rprs, ars, inc):
         import math
-        b = abs(ars * math.cos(math.radians(inc)))
-        detail = f'b = a/Rs cos(i) = {b:.3f}  (1 + Rp/Rs = {1 + rprs:.3f})'
+        # On an eccentric orbit the distance at transit is not a, so neither is b a/Rs cos(i) (TOI-677 b, e 0.46: 1.29 by the
+        # circular formula, 0.71 in truth, a false FAIL until 2026-12-29). The archive's argument of periastron decides: an
+        # unknown one reaches the inits as a default 90, which shortens the transit (HATS-27 b: 2.6 h against 4.8), and the orbit
+        # is then taken as circular.
+        known = a.get('pl_orblper') not in (None, '', 'null') and p.get('Argument of Periastron (deg)') is not None
+        e = (p.get('Orbital Eccentricity (0 if null)') or 0.0) if known else 0.0
+        if not 0 <= e < 1:
+            check(False, 'eccentricity is between 0 and 1', f'{e}')
+            e = 0.0
+        w = math.radians(p['Argument of Periastron (deg)']) if known else math.pi / 2
+        b = abs(ars * math.cos(math.radians(inc))) * (1 - e * e) / (1 + e * math.sin(w))
+        detail = f'b = {b:.3f}' + (f' (e {e:.3f})' if e else ' = a/Rs cos(i)') + f'  (1 + Rp/Rs = {1 + rprs:.3f})'
         check(b < 1 + rprs, 'given geometry transits', detail)
         if b < 1 + rprs:
             warn(b <= 1 - rprs, 'geometry is not grazing', detail)
             # The archive's merged row can take the size from one paper and a/Rs from another (WASP-85 A b, 2026-12-28:
             # 0.1368 with a/Rs 7.834 makes a 2.9 h transit; the archive's own duration is 2.6 h). Among
             # planets with Rp/Rs above 0.07 about one in six is off by more than 10%. A look, not a FAIL: near-grazing orbits differ honestly.
-            # An unknown argument of periastron reaches the inits as a default 90, which shortens an eccentric transit (HATS-27 b:
-            # 2.6 h against 4.8), so the orbit is then taken as circular.
-            if a.get('pl_trandur') not in (None, '', 'null') and p.get('Orbital Period (days)'):
-                e = (p.get('Orbital Eccentricity (0 if null)') or 0.0) if a.get('pl_orblper') not in (None, '', 'null') else 0.0
-                w = math.radians(90.0 if p.get('Argument of Periastron (deg)') is None else p['Argument of Periastron (deg)'])
-                r = (1 - e * e) / (1 + e * math.sin(w)); bt = b * r
-                if bt < 1 + rprs:
-                    x = math.sqrt((1 + rprs) ** 2 - bt ** 2) / (ars * math.sin(math.radians(inc)))
-                    t14 = 24 * p['Orbital Period (days)'] / math.pi * math.asin(min(1.0, x)) * math.sqrt(1 - e * e) / (1 + e * math.sin(w))
-                    pub = float(a['pl_trandur'])
-                    warn(abs(t14 / pub - 1) <= 0.10, 'given geometry gives the published duration',
-                         f'{t14:.2f} h, published {pub:.2f} h ({(t14 / pub - 1) * 100:+.0f}%)')
-                else:
-                    warn(False, 'given geometry gives the published duration', f'with e {e:.3f} the planet misses its star (b = {bt:.3f})')
+            pub = float(a['pl_trandur']) if a.get('pl_trandur') not in (None, '', 'null') else 0.0
+            if pub > 0 and p.get('Orbital Period (days)'):
+                x = math.sqrt((1 + rprs) ** 2 - b ** 2) / (ars * math.sin(math.radians(inc)))
+                t14 = 24 * p['Orbital Period (days)'] / math.pi * math.asin(min(1.0, x)) * math.sqrt(1 - e * e) / (1 + e * math.sin(w))
+                warn(abs(t14 / pub - 1) <= 0.10, 'given geometry gives the published duration',
+                     f'{t14:.2f} h, published {pub:.2f} h ({(t14 / pub - 1) * 100:+.0f}%)')
 
     # A null in the planetary parameters is a FAIL, not a skip: EXOTIC's own
     # pre-flight rejects the file (TOI-5300 b, 2026-09-19, a/Rs None) and its
