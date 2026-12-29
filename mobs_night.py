@@ -116,7 +116,7 @@ def say(s=''):
 
 # ---------------------------------------------------------------- 1. frames
 def listing_names(target, yymmdd):
-    html = _ua_urlopen(LISTING, timeout=90).read().decode(errors='ignore')
+    html = _urlopen_retry(LISTING, 240).read().decode(errors='ignore')
     pat = re.compile(r'ImageDirectory/(' + re.escape(target) + yymmdd + r'\d{6})\.FITS')
     return sorted(set(pat.findall(html)))
 

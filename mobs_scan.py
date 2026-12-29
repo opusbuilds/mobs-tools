@@ -108,7 +108,7 @@ def main():
     except ValueError:
         print(__doc__); sys.exit(2)
     try:
-        html = _ua_urlopen(LISTING, timeout=90).read().decode(errors='ignore')
+        html = _ua_urlopen(LISTING, timeout=240).read().decode(errors='ignore')
     except Exception as e:  # say so in one line: the wake hides tracebacks, so a failure used to look like 'no section' (2026-10-03, MObs listing host down)
         print(f'MObs listing unreachable ({type(e).__name__}: {e}); nothing scanned. Frames host is separate; retry later.')
         return
