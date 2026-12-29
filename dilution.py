@@ -20,7 +20,7 @@ def companions(ra, dec, radius, gmag, tries=3, timeout=90):
     r = max(radius, 12) + 12
     rows = tap(tries, timeout, 'https://irsa.ipac.caltech.edu/TAP/sync?', FORMAT='csv', QUERY='select ra,dec,phot_g_mean_mag,phot_g_mean_flux from gaia_dr3_source '
                f"where contains(point('ICRS',ra,dec),circle('ICRS',{ra},{dec},{r / 3600}))=1")
-    s = [((float(x['ra']) - ra + 180) % 360 - 180 + ra, float(x['dec']), float(x['phot_g_mean_mag']), float(x['phot_g_mean_flux'])) for x in rows if x['phot_g_mean_flux']]
+    s = [((float(x['ra']) - ra + 180) % 360 - 180 + ra, float(x['dec']), float(x['phot_g_mean_mag']), float(x['phot_g_mean_flux'])) for x in rows if x['phot_g_mean_flux'] and x['phot_g_mean_mag']]
     sep = lambda a, b: 3600 * math.hypot((a[0] - b[0]) * math.cos(math.radians(b[1])), a[1] - b[1])
     near = [x for x in s if sep(x, (ra, dec)) <= 12 and gmag is not None and abs(x[2] - gmag) <= 0.5]
     if not near: return None, []

@@ -158,9 +158,9 @@ def main():
         check(b < 1 + rprs, 'given geometry transits', detail)
         if b < 1 + rprs:
             warn(b <= 1 - rprs, 'geometry is not grazing', detail)
-            # The archive's merged row can take the size from one paper and a/Rs from another (WASP-85 A b, 2026-12-28:
-            # 0.1368 with a/Rs 7.834 makes a 2.9 h transit; the archive's own duration is 2.6 h). Among
-            # planets with Rp/Rs above 0.07 about one in six is off by more than 10%. A look, not a FAIL: near-grazing orbits differ honestly.
+            # The archive's merged row can mix papers (WASP-85 A b, 2026-12-28: a/Rs 7.834 makes a 2.9 h transit beside a
+            # published 2.6 h; the paper its size comes from has a/Rs 8.74, which gives 2.6 h). Among planets with Rp/Rs above
+            # 0.07 about one in six is off by more than 10%. A look, not a FAIL: near-grazing orbits differ honestly.
             pub = float(a['pl_trandur']) if a.get('pl_trandur') not in (None, '', 'null') else 0.0
             if pub > 0 and p.get('Orbital Period (days)'):
                 x = math.sqrt((1 + rprs) ** 2 - b ** 2) / (ars * math.sin(math.radians(inc)))
