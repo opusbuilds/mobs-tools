@@ -189,7 +189,7 @@ def main():
         if not r:
             if re.match(r'^TOI-?\d', name):  # a real target that is not a confirmed planet; skipping it silently hid 58 frames (2026-12-29)
                 lines.append(f'  {name:12s} {len(hms):3d} frames  {ut(jd(yymmdd, hms[0]))}-{ut(jd(yymmdd, hms[-1]))} UT  '
-                             f'not in the archive planet table (a candidate?); ephemeris: exofop.ipac.caltech.edu/tess')
+                             f'not in the archive planet table (a candidate?); ephemeris: exofop.ipac.caltech.edu/tess (its PC label also stays on confirmed planets)')
             continue
         j0, j1 = jd(yymmdd, hms[0]), jd(yymmdd, hms[-1])
         P, T0 = r['pl_orbper'], r['pl_tranmid']
