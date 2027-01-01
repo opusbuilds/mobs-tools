@@ -115,7 +115,9 @@ def _resolve(c):
         raise AliasDown(alias_down or 'out of time for this scan')
     try:
         a = json.loads(_ua_urlopen(ALIAS + urllib.parse.quote(c), timeout=30).read().decode())
-        return a['manifest']['resolved_name'] or None
+        m = a['manifest']
+        # seen 2027-01-01: an unknown name comes back with lookup_status 'System Not Found' and no resolved_name at all
+        return None if m.get('lookup_status') == 'System Not Found' else m['resolved_name'] or None
     except Exception as e:
         alias_down = f'alias service, {type(e).__name__}: {e}'
         raise AliasDown(alias_down) from e
