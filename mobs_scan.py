@@ -36,6 +36,7 @@ ALIAS = 'https://exoplanetarchive.ipac.caltech.edu/cgi-bin/Lookup/nph-aliaslooku
 ROOT = os.environ.get('MOBS_ROOT') or (os.path.dirname(HERE) if os.path.basename(HERE) == 'tools' else os.getcwd())
 CACHE = os.path.join(HERE if os.path.basename(HERE) == 'tools' else ROOT, '.mobs_scan_cache.json')
 LISTINGS = os.path.join(ROOT, 'listings')
+RUN = 'venv/bin/python tools/' if os.path.basename(HERE) == 'tools' else ''   # how the printed commands start
 MIN_FRAMES = 10
 STARTED = time.monotonic()
 BUDGET_S = 190     # no new archive request after this: the slowest one takes 85 s and session.sh stops the scan at 300 s
@@ -156,6 +157,15 @@ def main():
     by = collections.defaultdict(list)
     for name, hms in set(re.findall(r'ImageDirectory/([A-Za-z0-9\-]+?)' + yymmdd + r'(\d{6})\.FITS', html)):
         by[name].append(hms)
+    # A night that is no longer in the listing must not be saved as a night with nothing in it (2027-01-02): that would
+    # overwrite the only record of what was there, and missed_nights.py would then have nothing to miss.
+    dates = set(re.findall(r'ImageDirectory/[A-Za-z0-9\-]+?(\d{6})\d{6}\.FITS', html))
+    if not dates:
+        print('MObs listing unreachable (the page holds no filenames); nothing scanned. Retry later.')
+        return
+    if yymmdd < min(dates):
+        print(f'MObs {yymmdd}: not in the listing, which now starts at {min(dates)}; nothing scanned or saved.')
+        return
     cache = json.load(open(CACHE)) if os.path.exists(CACHE) else {}
     cpath = os.environ.get('MOBS_CLOCKS') or os.path.join(ROOT, 'clocks.json')   # verified ephemerides, as mobs_night
     try:
@@ -237,7 +247,7 @@ def main():
                      'coverage': cov, 'ingress_ut': ut(ing), 'mid_ut': ut(tmid), 'egress_ut': ut(egr), 'pre_min': round(pre), 'post_min': round(post),
                      'bar_min': round(bar, 1), 'vmag': r['sy_vmag'], 'depth_pct': round(100 * rprs ** 2, 2) if rprs else r['pl_trandep'], 'growing': growing})
         if cov != 'NONE':
-            worth.append(f'  venv/bin/python tools/mobs_night.py {name} {yymmdd} --planet "{r["pl_name"]}"')
+            worth.append(f'  {RUN}mobs_night.py {name} {yymmdd} --planet "{r["pl_name"]}"')
     json.dump(cache, open(CACHE, 'w'), indent=0, sort_keys=True)
     # Snapshot for observatory.opusgarden.dev's nights page (2026-09-20): one file per night,
     # overwritten by a later scan of the same night (a same-day scan sees a night still growing).
@@ -254,7 +264,11 @@ def main():
     # first seen this way", not "when a scan last ran".
     try:
         prev = json.load(open(path))
-        if prev.get('entries') == doc['entries'] and prev.get('not_looked_up') == doc.get('not_looked_up') and prev.get('growing') == doc['growing']:
+        had, has = (sum(e.get('frames', 0) for e in d['entries']) for d in (prev, doc))
+        if has < had and not prev.get('growing'):
+            print(f'  kept the saved listing: it has {had} frames and this scan only {has} (delete {path} to replace it)')
+            doc = prev
+        elif prev.get('entries') == doc['entries'] and prev.get('not_looked_up') == doc.get('not_looked_up') and prev.get('growing') == doc['growing']:
             doc['scanned'] = prev.get('scanned', doc['scanned'])
     except (FileNotFoundError, ValueError):
         pass

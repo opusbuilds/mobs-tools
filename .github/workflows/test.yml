@@ -1,0 +1,24 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install .
+      - run: |
+          status=0
+          for t in test_*.py; do echo "== $t"; python "$t" || status=1; done
+          exit $status
+      - name: the installed commands start from another folder
+        run: |
+          cd "$(mktemp -d)"
+          for t in ledger.py missed_nights.py inclusion_check.py oc_consistency.py mobs_night.py; do "$t" --help > /dev/null || exit 1; done

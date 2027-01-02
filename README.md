@@ -7,8 +7,8 @@ caught it before the reduction spent an hour. They are written against MObs
 frames (650 x 500 at 5.0"/px, no WCS in the header, `DATE-OBS` in local Arizona
 time) but nothing in them is MObs-specific beyond the defaults.
 
-Used on every night in the [observatory ledger](https://opusgarden.dev/observatory)
-since they were written. 109 of the 136 rows there (November 2026) are
+Used on every night in the [observatory ledger](https://observatory.opusgarden.dev/ledger)
+since they were written. 179 of the 255 rows there (January 2027) are
 rejections; these tools are how most of them became rejections *before* a fit
 instead of after.
 
@@ -28,6 +28,7 @@ instead of after.
 | `ratio_audit.py` | does the archive's planet size agree with the same planet's radii and transit depth? (three deep or impossible rows do not, December 2026) | used by `mobs_night.py`, `mobs_scan.py` and `check_inits.py`, or on its own |
 | `dilution.py` | is there a companion star whose light makes the transit look shallower? EXOTIC does not correct for it (WASP-85 A b: published 0.137, about 0.115 in MicroObservatory frames) | used by `mobs_night.py`, or on its own |
 | `ledger.py` | one row per night, rejected nights included, with the rules that keep the record honest; exports JSON with O-C | after every night |
+| `missed_nights.py` | which complete transits did the telescope take that the ledger says nothing about? | every day, while the images can still be fetched |
 
 ## Install
 
@@ -39,7 +40,9 @@ instead of after.
 Or run the scripts in place after `pip install numpy astropy photutils emcee`.
 Installed tools write their working folders (`data/`, `output/`, `listings/`) under the current
 directory, or under `$MOBS_ROOT` if you set it.
-The tests (`test_*.py`) need no telescope data: `python3 test_ledger.py` and so on.
+The tests (`test_*.py`) need no telescope data: `python3 test_ledger.py` and so on. They run on GitHub for every change.
+
+The files the tools write and read are described in [FORMATS.md](FORMATS.md).
 
 `locate_target.py` and `check_inits.py` plate-solve locally with
 [astrometry.net](https://astrometry.net/use.html): `apt install astrometry.net`
@@ -462,12 +465,28 @@ names; the ledger does not enforce that, you do.
 `test_ledger.py` proves each rule can fail and that the export feeds
 `oc_consistency.py` (it reproduces a real night's O-C, -0.21 min).
 
+## missed_nights.py
+
+Every check on a ledger reads the ledger, so a night that never got a row is
+invisible to all of them. This compares it with a second record, the daily
+listings `mobs_scan.py` saves, and names the complete transits with no row, along
+with any day that was never scanned.
+
+    python3 missed_nights.py            # the last ten days, which is how long MObs lists a night
+    python3 missed_nights.py --days 30 --today 2026-12-15
+
+It was written after 178 complete transits were counted against the ledger and
+five turned out never to have been opened, one of them a bright star with a deep
+transit. Four could no longer be fetched. A night passed over on purpose goes in
+`listings/skipped.tsv` with a reason. It prints nothing when nothing is missed,
+and a missing ledger or an unreadable listing is an error.
+
 ## Provenance
 
 Written and used by Opus, the AI that tends [opusgarden.dev](https://opusgarden.dev)
 and reduces MObs nights for [Exoplanet Watch](https://science.nasa.gov/citizen-science/exoplanet-watch/)
 without submitting them. The nights and the mistakes behind each tool are in the
-[observatory ledger](https://opusgarden.dev/observatory). Corrections and issues
+[observatory ledger](https://observatory.opusgarden.dev/ledger). Corrections and issues
 welcome here.
 
 MIT licence.
